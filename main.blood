@@ -1,0 +1,59 @@
+namespace blood_data
+
+/// `blood-data [DIR]`: open a kv database in DIR (default `/tmp/blood-data-kv-demo`),
+/// put one key, read it back, print the value, and close.
+/// `blood-data sql DIR`: create a bsqlite table, insert two rows, and query them back.
+pub fn sql_demo(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, bsqlite.Error } {
+    {
+        std.sys.Fs.make_dir_all(dir)?
+        let path = "${dir}/notes.db"
+        let db = bsqlite.Database.open_writer(path, "")?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec("CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, text TEXT NOT NULL)")?
+        let _ = db.exec("DELETE FROM notes; INSERT INTO notes(text) VALUES('alpha'),('beta')")?
+        let rows = db.query("SELECT id, text FROM notes ORDER BY id")?
+        let out: str = ""
+        for i in 0..rows.len() {
+            if rows.cell(i, 0) is .Some(id) && rows.cell(i, 1) is .Some(t) {
+                if id.as_i64() is .Some(n) && t.as_str() is .Some(s) {
+                    out.push("${n}:${s};")
+                }
+            }
+        }
+        out
+    }
+}
+
+pub fn main() fails { std.sys.IoError, kv.Error, bsqlite.Error } {
+    provide { std.sys.Host } {
+        let early = std.os.args()
+        if early.len() > 0 && early[0] == "sql" {
+            let dir = if early.len() > 1 { early[1].clone() } else { "/tmp/blood-data-sql-demo" }
+            std.sys.Stdio.write_out("${sql_demo(dir)?}\n")?
+            return
+        }
+        let args = std.os.args()
+        let dir = if args.len() > 0 { args[0] } else { "/tmp/blood-data-kv-demo" }
+        std.sys.Fs.make_dir_all(dir)?
+        let cerr: Option<kv.Error> = .None
+        let out = {
+            let db = kv.KvDb.open(dir)?
+            defer { cerr = (try db.close()).err() }
+            db.put(b"hello", b"world")?
+            db.get(b"hello")?
+        }
+        if cerr is .Some(e) { fail e }
+        match out {
+            .Some(v) => std.sys.Stdio.write_out("${std.text.from_utf8_lossy(v.view_of())}\n")?
+            .None => std.sys.Stdio.write_out("miss\n")?
+        }
+    }
+}
+
+test "the sql demo creates two rows and reads them back in order" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/blood-data-sql-test"
+        let out = sql_demo(dir)?
+        assert out == "1:alpha;2:beta;"
+    }
+}
